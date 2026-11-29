@@ -1,19 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { evaluateUniversalRisk } from "@/lib/risk-engine";
-import { insertOrder, getStore } from "@/lib/supabase/server";
+import { z } from "zod";
+import { verifyApiKey } from "@/lib/api-keys";
+import { evaluateOrderRisk } from "@/lib/risk-engine";
+import { getAdminClient } from "@/lib/supabase/admin";
 import { memoryStore } from "@/lib/supabase/store";
-import { validateApiKey, extractApiKeyFromRequest } from "@/lib/auth/keys";
-import { dispatchWebhookEvent } from "@/lib/webhooks/dispatcher";
 
 export const dynamic = "force-dynamic";
 
-// Strict CORS helper for local file:// and cross-origin checkout safety
-// Requirement 4: Access-Control-Allow-Origin: *, Methods: POST, OPTIONS, Headers: Content-Type, x-api-key, NO Credentials
+// Strict CORS helper
 function applyCors(res: NextResponse): NextResponse {
   res.headers.set("Access-Control-Allow-Origin", "*");
   res.headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.headers.set("Access-Control-Allow-Headers", "Content-Type, x-api-key, Authorization, x-rto-public-key");
-  // Strictly do NOT set Access-Control-Allow-Credentials to avoid browser CORS rejection with wildcard origin
+  res.headers.set("Access-Control-Allow-Headers", "Content-Type, x-api-key, Idempotency-Key, Authorization");
+  // Strictly do NOT set Access-Control-Allow-Credentials
   return res;
 }
 
@@ -22,129 +21,281 @@ export async function OPTIONS() {
   return applyCors(res);
 }
 
+const ScoreRequestSchema = z.object({
+  address: z.string().min(3, "Address is required"),
+  pincode: z.string().min(6, "Valid 6-digit pincode is required"),
+  phone: z.string().min(10, "Phone number is required"),
+  cart_value: z.number().nonnegative().default(0),
+  payment_method: z.string().default("COD"),
+  customer_name: z.string().optional().default("Customer"),
+  order_id: z.string().optional(),
+  source_app: z.string().optional().default("api"),
+  house_flat: z.string().optional(),
+  street_area: z.string().optional(),
+  landmark: z.string().optional(),
+  city: z.string().optional(),
+  state: z.string().optional(),
+});
+
 export async function POST(req: NextRequest) {
   try {
-    const rawKey = extractApiKeyFromRequest(req);
-    let storeId: string | undefined = undefined;
-    let organizationId: string | undefined = undefined;
-    let isSandbox = true;
+    // 1. Authenticate x-api-key
+    const rawApiKey = req.headers.get("x-api-key") || req.headers.get("authorization");
+    if (!rawApiKey) {
+      const errRes = NextResponse.json(
+        { error: "Unauthorized", message: "Missing x-api-key header." },
+        { status: 401 }
+      );
+      return applyCors(errRes);
+    }
 
-    // Authenticate if key provided, otherwise allow graceful standalone execution
-    if (rawKey) {
-      const authResult = await validateApiKey(rawKey);
-      if (authResult.valid && authResult.keyRecord) {
-        storeId = authResult.keyRecord.store_id;
-        organizationId = authResult.keyRecord.organization_id;
-        isSandbox = authResult.keyRecord.environment === "sandbox";
+    const auth = await verifyApiKey(rawApiKey);
+    if (!auth.valid || !auth.merchant) {
+      const errRes = NextResponse.json(
+        { error: "Unauthorized", message: auth.error || "Invalid or revoked API Key." },
+        { status: 401 }
+      );
+      return applyCors(errRes);
+    }
+
+    const merchant = auth.merchant;
+    const adminClient = getAdminClient();
+
+    // 2. Check Atomic Rate Limit RPC
+    let remainingRateLimit = 59;
+    if (adminClient && merchant.key_id) {
+      try {
+        const { data: rateData, error: rateErr } = await adminClient.rpc(
+          "check_and_increment_rate_limit",
+          {
+            p_key_id: merchant.key_id,
+            p_limit: 60,
+          }
+        );
+
+        if (!rateErr && rateData) {
+          remainingRateLimit = rateData.remaining ?? 59;
+          if (rateData.allowed === false) {
+            const resetIn = rateData.reset_in_seconds || 60;
+            const limitRes = NextResponse.json(
+              {
+                error: "Too Many Requests",
+                message: `Rate limit of 60 requests/minute exceeded. Try again in ${resetIn} seconds.`,
+              },
+              {
+                status: 429,
+                headers: {
+                  "Retry-After": String(resetIn),
+                  "X-RateLimit-Remaining": "0",
+                },
+              }
+            );
+            return applyCors(limitRes);
+          }
+        }
+      } catch (rateCatch) {
+        console.warn("Rate limit check warning:", rateCatch);
       }
     }
 
-    const body = await req.json().catch(() => ({}));
-    if (body.store_id || body.storeId) {
-      storeId = body.store_id || body.storeId;
+    // 3. Check Idempotency-Key
+    const idempotencyKey =
+      req.headers.get("idempotency-key") || req.headers.get("Idempotency-Key") || null;
+
+    if (idempotencyKey) {
+      let existingOrder: any = null;
+      if (adminClient) {
+        try {
+          const { data } = await adminClient
+            .from("orders")
+            .select("*")
+            .eq("merchant_id", merchant.merchant_id)
+            .eq("idempotency_key", idempotencyKey)
+            .maybeSingle();
+
+          if (data) existingOrder = data;
+        } catch (idempErr) {
+          console.warn("Idempotency lookup warning:", idempErr);
+        }
+      }
+
+      // Check in-memory store if DB is offline or mock store is active
+      if (!existingOrder) {
+        existingOrder = memoryStore.getOrders().find(
+          (o: any) =>
+            o.idempotency_key === idempotencyKey &&
+            (!o.merchant_id || o.merchant_id === merchant.merchant_id)
+        );
+      }
+
+      if (existingOrder) {
+        const replayRes = NextResponse.json({
+          order_record_id: existingOrder.id,
+          order_id: existingOrder.external_order_id || existingOrder.id,
+          risk_score: existingOrder.risk_score,
+          risk_level: existingOrder.risk_level,
+          action:
+            existingOrder.action_taken ||
+            (existingOrder.risk_score >= merchant.lock_threshold
+              ? "LOCK_COD"
+              : existingOrder.risk_score >= merchant.nudge_threshold
+              ? "NUDGE"
+              : "ALLOW"),
+          recommendation:
+            existingOrder.action_taken === "LOCK_COD"
+              ? "DISABLE_COD"
+              : existingOrder.action_taken === "NUDGE"
+              ? "PREPAID_VERIFICATION"
+              : "ALLOW_COD",
+          reasons: existingOrder.ai_reasons?.reasons || [existingOrder.ai_reasons?.explanation].filter(Boolean),
+          flags: existingOrder.ai_reasons?.flags || existingOrder.ai_reasons?.risk_flags || [],
+          upi_discount: merchant.upi_discount_amount,
+          scoring_mode: existingOrder.scoring_mode || "hybrid_ai",
+          latency_ms: existingOrder.latency_ms || 0,
+          intervention_required: existingOrder.action_taken !== "ALLOW",
+        });
+
+        replayRes.headers.set("X-Idempotency-Replayed", "true");
+        replayRes.headers.set("X-RateLimit-Remaining", String(remainingRateLimit));
+        return applyCors(replayRes);
+      }
     }
 
-    const customerName = body.customer_name || body.customerName || body.name || "Customer";
-    const phone = body.phone || body.telephone || body.mobile || "";
+    // 4. Validate Request Body with Zod
+    const rawBody = await req.json().catch(() => ({}));
+    const parseResult = ScoreRequestSchema.safeParse(rawBody);
 
-    if (!phone) {
+    if (!parseResult.success) {
       const errRes = NextResponse.json(
-        { error: "Bad Request", message: "Customer phone number is required for risk assessment." },
+        {
+          error: "Bad Request",
+          message: "Validation failed for order fields.",
+          details: parseResult.error.flatten().fieldErrors,
+        },
         { status: 400 }
       );
       return applyCors(errRes);
     }
 
-    const houseFlat = body.house_flat || body.houseFlat || body.flat || "";
-    const streetArea = body.street_area || body.streetArea || body.address || body.street || "";
-    const landmark = body.landmark || "";
-    const city = body.city || "Bengaluru";
-    const state = body.state || "Karnataka";
-    const pincode = String(body.pincode || body.postal_code || body.zip || "");
-    const paymentMethod = (body.payment_method || body.paymentMethod || "COD").toUpperCase();
-    const cartItems = body.cart_items || body.cartItems || [];
-    const cartValue = Number(body.cart_value || body.cartValue || body.amount || 0);
-    const orderId = body.order_id || body.orderId || `ord_${crypto.randomUUID().slice(0, 10)}`;
+    const body = parseResult.data;
 
-    const assessment = await evaluateUniversalRisk({
-      orderId,
-      customerName,
-      phone,
-      houseFlat,
-      streetArea,
-      landmark,
-      city,
-      state,
-      pincode,
-      paymentMethod,
-      cartItems,
-      cartValue,
-      storeId,
-      organizationId,
-      isSandbox,
+    // 5. Execute Fail-Open Hybrid Risk Engine
+    const evalResult = await evaluateOrderRisk({
+      merchant_id: merchant.merchant_id,
+      customer_name: body.customer_name,
+      phone: body.phone,
+      address: body.address,
+      house_flat: body.house_flat,
+      street_area: body.street_area,
+      landmark: body.landmark,
+      city: body.city,
+      state: body.state,
+      pincode: body.pincode,
+      cart_value: body.cart_value,
+      payment_method: body.payment_method,
+      order_id: body.order_id,
+      source_app: body.source_app,
+      nudge_threshold: merchant.nudge_threshold,
+      lock_threshold: merchant.lock_threshold,
+      upi_discount_amount: merchant.upi_discount_amount,
     });
 
-    // Record order in database
-    await insertOrder({
-      id: orderId,
-      customer_name: customerName,
-      phone,
-      address: [houseFlat, streetArea, landmark].filter(Boolean).join(", "),
-      pincode,
-      city,
-      state,
-      cart_items: cartItems,
-      cart_value: cartValue,
-      initial_payment_method: paymentMethod,
-      risk_score: assessment.risk_score,
-      risk_level: assessment.risk_level,
-      ai_reasons: {
-        address_quality: assessment.telemetry.address_quality,
-        address_score: assessment.telemetry.ai_score,
-        explanation: assessment.explanation,
-        risk_flags: assessment.risk_flags,
-        rule_reasons: assessment.telemetry.rule_reasons,
-        is_fallback: assessment.telemetry.is_ai_fallback,
-      },
-      intervention_triggered: assessment.intervention_required,
-      final_payment_method: paymentMethod as any,
-      order_status: assessment.risk_level === "HIGH" ? "FLAGGED" : "CONFIRMED",
-      created_at: assessment.evaluated_at,
-    });
+    const orderRecordId = crypto.randomUUID();
 
-    if (storeId) {
-      dispatchWebhookEvent({
-        storeId,
-        eventType: "order.evaluated",
-        payload: {
-          order_id: orderId,
-          risk_score: assessment.risk_score,
-          risk_level: assessment.risk_level,
-          recommendation: assessment.recommendation,
-          scoring_mode: assessment.scoring_mode,
-        },
-      }).catch(() => {});
+    // 6. Persist order in Supabase / memory store
+    if (adminClient) {
+      try {
+        await adminClient.from("orders").insert([
+          {
+            id: orderRecordId,
+            merchant_id: merchant.merchant_id,
+            external_order_id: body.order_id || evalResult.order_id,
+            source_app: body.source_app,
+            idempotency_key: idempotencyKey,
+            customer_name: body.customer_name,
+            phone: body.phone,
+            address: body.address,
+            pincode: body.pincode,
+            city: body.city || "Bengaluru",
+            state: body.state || "Karnataka",
+            cart_value: body.cart_value,
+            initial_payment_method: body.payment_method.toUpperCase(),
+            risk_score: evalResult.risk_score,
+            risk_level: evalResult.risk_level,
+            action_taken: evalResult.action,
+            scoring_mode: evalResult.scoring_mode,
+            ai_reasons: {
+              reasons: evalResult.reasons,
+              flags: evalResult.flags,
+              telemetry: evalResult.telemetry,
+            },
+            latency_ms: evalResult.latency_ms,
+            final_payment_method: body.payment_method.toUpperCase(),
+            order_status: evalResult.action === "LOCK_COD" ? "FLAGGED" : "CONFIRMED",
+            created_at: new Date().toISOString(),
+          },
+        ]);
+      } catch (insertErr) {
+        console.warn("Supabase order insert warning:", insertErr);
+      }
     }
 
-    const successRes = NextResponse.json({
-      order_id: assessment.order_id,
-      risk_score: assessment.risk_score,
-      risk_level: assessment.risk_level,
-      risk_flags: assessment.risk_flags,
-      recommendation: assessment.recommendation,
-      explanation: assessment.explanation,
-      intervention_required: assessment.intervention_required,
-      scoring_mode: assessment.scoring_mode,
-      evaluated_at: assessment.evaluated_at,
-      telemetry: assessment.telemetry,
-    });
+    // Cache in memoryStore for simulator and local consistency
+    memoryStore.addOrder({
+      id: orderRecordId,
+      customer_name: body.customer_name,
+      phone: body.phone,
+      address: body.address,
+      pincode: body.pincode,
+      city: body.city || "Bengaluru",
+      state: body.state || "Karnataka",
+      cart_items: [],
+      cart_value: body.cart_value,
+      initial_payment_method: body.payment_method.toUpperCase(),
+      risk_score: evalResult.risk_score,
+      risk_level: evalResult.risk_level,
+      ai_reasons: {
+        address_quality: evalResult.risk_level === "HIGH" ? "POOR" : "GOOD",
+        address_score: evalResult.telemetry.semantic_risk,
+        explanation: evalResult.reasons.join(" "),
+        risk_flags: evalResult.flags,
+        rule_reasons: evalResult.reasons,
+        is_fallback: evalResult.scoring_mode === "edge_fallback",
+      },
+      intervention_triggered: evalResult.intervention_required,
+      final_payment_method: body.payment_method.toUpperCase() as any,
+      order_status: evalResult.action === "LOCK_COD" ? "FLAGGED" : "CONFIRMED",
+      idempotency_key: idempotencyKey,
+      merchant_id: merchant.merchant_id,
+      action_taken: evalResult.action,
+      scoring_mode: evalResult.scoring_mode,
+      created_at: new Date().toISOString(),
+    } as any);
 
-    return applyCors(successRes);
+    const responsePayload = {
+      order_record_id: orderRecordId,
+      order_id: evalResult.order_id,
+      risk_score: evalResult.risk_score,
+      risk_level: evalResult.risk_level,
+      action: evalResult.action,
+      recommendation: evalResult.recommendation,
+      reasons: evalResult.reasons,
+      flags: evalResult.flags,
+      upi_discount: evalResult.upi_discount,
+      scoring_mode: evalResult.scoring_mode,
+      latency_ms: evalResult.latency_ms,
+      intervention_required: evalResult.intervention_required,
+    };
+
+    const res = NextResponse.json(responsePayload, { status: 200 });
+    res.headers.set("X-RateLimit-Remaining", String(remainingRateLimit));
+    return applyCors(res);
   } catch (err: any) {
-    const errorRes = NextResponse.json(
-      { error: "Internal Evaluation Error", message: err.message },
+    console.error("Score endpoint internal error:", err);
+    const errRes = NextResponse.json(
+      { error: "Internal Server Error", message: err.message },
       { status: 500 }
     );
-    return applyCors(errorRes);
+    return applyCors(errRes);
   }
 }

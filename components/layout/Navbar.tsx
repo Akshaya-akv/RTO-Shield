@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShieldAlert, ShoppingBag, LayoutDashboard, RefreshCw, ArrowRight } from "lucide-react";
+import { ShieldAlert, ShoppingBag, LayoutDashboard, RefreshCw, ArrowRight, Key } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -154,6 +154,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onResetDemo }) => {
 
           {/* Right: Actions */}
           <div className="flex items-center gap-2.5">
+            <Link
+              href="/login"
+              className="px-3 py-1.5 rounded-full text-xs font-medium text-lavender/90 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-colors hidden md:inline-flex items-center gap-1.5"
+            >
+              <Key className="w-3 h-3 text-peach" />
+              <span>Sign In</span>
+            </Link>
+
             <button
               onClick={handleQuickReset}
               title="Reset Seeded Demo Data"

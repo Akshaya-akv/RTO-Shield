@@ -1,36 +1,64 @@
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { createServerClient } from "@supabase/ssr";
+import { createClient as createLegacyClient, SupabaseClient } from "@supabase/supabase-js";
+import { cookies } from "next/headers";
 import { memoryStore } from "./store";
-import { CustomerHistory, OrderRecord } from "@/types";
+import { CustomerHistory, OrderRecord, Store, WebhookEndpoint, RiskEvent } from "@/types";
 
-let supabaseClient: SupabaseClient | null = null;
+/**
+ * Standard @supabase/ssr server client for authenticated merchant dashboard requests (enforcing RLS).
+ */
+export async function createClient() {
+  const cookieStore = await cookies();
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-anon-key";
+
+  return createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        try {
+          cookiesToSet.forEach(({ name, value, options }) => {
+            cookieStore.set(name, value, options);
+          });
+        } catch {
+          // Handled in middleware
+        }
+      },
+    },
+  });
+}
+
+// Legacy server-side singleton client with safe in-memory fallback
+let legacySupabaseClient: SupabaseClient | null = null;
 
 export function getSupabaseServer(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const serviceKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY;
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!url || !serviceKey || url.includes("your-project-id") || serviceKey.includes("your-service-role")) {
     return null;
   }
 
-  if (!supabaseClient) {
+  if (!legacySupabaseClient) {
     try {
-      supabaseClient = createClient(url, serviceKey, {
+      legacySupabaseClient = createLegacyClient(url, serviceKey, {
         auth: {
           persistSession: false,
           autoRefreshToken: false,
         },
       });
     } catch (e) {
-      console.warn("Failed to initialize Supabase client, falling back to memory store:", e);
+      console.warn("Failed to initialize Supabase server client, using memory store:", e);
       return null;
     }
   }
 
-  return supabaseClient;
+  return legacySupabaseClient;
 }
 
 export async function getCustomerHistoryByPhone(phone: string): Promise<CustomerHistory | null> {
@@ -61,23 +89,34 @@ export async function fetchAllOrders(riskLevel?: string, search?: string, storeI
 
   if (client) {
     try {
-      let query = client.from("orders").select("*").order("created_at", { ascending: false });
-
-      if (storeId && storeId !== "ALL") {
-        query = query.eq("store_id", storeId);
-      }
+      let query = client
+        .from("orders")
+        .select("*")
+        .order("created_at", { ascending: false });
 
       if (riskLevel && riskLevel !== "ALL") {
         query = query.eq("risk_level", riskLevel);
       }
 
-      if (search) {
-        query = query.or(`customer_name.ilike.%${search}%,phone.ilike.%${search}%,city.ilike.%${search}%`);
+      if (storeId && storeId !== "ALL") {
+        query = query.eq("store_id", storeId);
       }
 
       const { data, error } = await query;
+
       if (!error && data && data.length > 0) {
-        return data as OrderRecord[];
+        let results = data as OrderRecord[];
+        if (search && search.trim()) {
+          const s = search.toLowerCase();
+          results = results.filter(
+            (o) =>
+              o.customer_name?.toLowerCase().includes(s) ||
+              o.phone?.includes(s) ||
+              o.city?.toLowerCase().includes(s) ||
+              o.id?.toLowerCase().includes(s)
+          );
+        }
+        return results;
       }
     } catch (err) {
       console.warn("Supabase fetch orders error, using fallback:", err);
@@ -87,19 +126,13 @@ export async function fetchAllOrders(riskLevel?: string, search?: string, storeI
   return memoryStore.getOrders(riskLevel, search, storeId);
 }
 
-export async function insertOrder(order: Omit<OrderRecord, "id" | "created_at"> & { id?: string; created_at?: string }): Promise<OrderRecord> {
+export async function insertOrder(orderRecord: OrderRecord): Promise<OrderRecord> {
   const client = getSupabaseServer();
-  const orderRecord: OrderRecord = {
-    ...order,
-    id: order.id || crypto.randomUUID(),
-    created_at: order.created_at || new Date().toISOString(),
-  };
 
   if (client) {
     try {
       const { data, error } = await client.from("orders").insert([orderRecord]).select().single();
       if (!error && data) {
-        // Also update memoryStore cache for seamless consistency
         memoryStore.addOrder(data as OrderRecord);
         return data as OrderRecord;
       }
@@ -156,7 +189,6 @@ export async function resetDatabaseDemo(): Promise<{ success: boolean; message: 
 
   if (client) {
     try {
-      // In Supabase, delete all rows from orders and reseed
       await client.from("orders").delete().neq("id", "00000000-0000-0000-0000-000000000000");
     } catch (err) {
       console.warn("Supabase reset warning:", err);
@@ -165,10 +197,6 @@ export async function resetDatabaseDemo(): Promise<{ success: boolean; message: 
 
   return { success: true, message: "Demo data reset successfully to default state" };
 }
-
-// Multi-Tenant Server Helpers
-
-import { Store, WebhookEndpoint, WebhookDelivery, RiskEvent } from "@/types";
 
 export async function getAllStores(): Promise<Store[]> {
   const client = getSupabaseServer();
@@ -192,27 +220,6 @@ export async function getStore(storeId: string): Promise<Store | null> {
     } catch {}
   }
   return memoryStore.getStoreById(storeId);
-}
-
-export async function createStore(storeData: Omit<Store, "id" | "created_at">): Promise<Store> {
-  const store: Store = {
-    ...storeData,
-    id: crypto.randomUUID(),
-    created_at: new Date().toISOString(),
-  };
-
-  const client = getSupabaseServer();
-  if (client) {
-    try {
-      const { data, error } = await client.from("stores").insert([store]).select().single();
-      if (!error && data) {
-        memoryStore.addStore(data as Store);
-        return data as Store;
-      }
-    } catch {}
-  }
-
-  return memoryStore.addStore(store);
 }
 
 export async function recordLifecycleEvent(eventData: Omit<RiskEvent, "id" | "created_at">): Promise<RiskEvent> {

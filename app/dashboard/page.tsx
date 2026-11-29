@@ -7,6 +7,7 @@ import { KpiCards } from "@/components/dashboard/KpiCards";
 import { ThresholdSlider } from "@/components/dashboard/ThresholdSlider";
 import { AnalyticsCharts } from "@/components/dashboard/AnalyticsCharts";
 import { LiveRiskFeed } from "@/components/dashboard/LiveRiskFeed";
+import { ApiKeysAndRules } from "@/components/dashboard/ApiKeysAndRules";
 import { ResetDemoModal } from "@/components/dashboard/ResetDemoModal";
 import { MerchantAnalytics, OrderRecord } from "@/types";
 import { toast } from "sonner";
@@ -142,6 +143,9 @@ export default function DashboardPage() {
               onSearchChange={handleSearchChange}
               searchQuery={searchQuery}
             />
+
+            {/* Production Multi-Tenant API Keys & Risk Interventions */}
+            <ApiKeysAndRules />
           </>
         ) : (
           <div className="py-12 text-center text-muted text-xs">

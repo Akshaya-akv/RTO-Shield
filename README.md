@@ -3,6 +3,8 @@
 
 > **Tagline:** Stop Fake Orders. Save Real Revenue.
 
+👉 **Looking for the complete architecture & integration guide? Read [PLATFORM_OVERVIEW.md](file:///e:/RTO-Shield/PLATFORM_OVERVIEW.md).**
+
 [![Next.js 15](https://img.shields.io/badge/Next.js-15_(App_Router)-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)

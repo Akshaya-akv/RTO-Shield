@@ -12,7 +12,7 @@ import {
 } from "@/types";
 
 export type RiskAction = "ALLOW" | "NUDGE" | "LOCK_COD";
-export type ScoringMode = "hybrid_ai" | "edge_fallback";
+export type ScoringMode = "hybrid_ai" | "gemini_ai" | "edge_fallback";
 
 export interface RiskEvaluationInput {
   merchant_id?: string;
@@ -484,14 +484,14 @@ export interface StandardizedRiskResponse {
   intervention_required: boolean;
   threshold_used: number;
   evaluated_at: string;
-  scoring_mode: "hybrid_ai" | "edge_fallback";
+  scoring_mode: ScoringMode;
   telemetry: {
     rule_score: number;
     ai_score: number;
     address_quality: "GOOD" | "MODERATE" | "POOR";
     rule_reasons: string[];
     is_ai_fallback: boolean;
-    scoring_mode: "hybrid_ai" | "edge_fallback";
+    scoring_mode: ScoringMode;
     customer_history?: {
       delivered_count: number;
       rto_count: number;

@@ -56,6 +56,7 @@ export async function POST(req: NextRequest) {
     } = validated.data;
 
     const savedOrder = await insertOrder({
+      id: crypto.randomUUID(),
       customer_name: customerName,
       phone,
       address,
@@ -71,6 +72,7 @@ export async function POST(req: NextRequest) {
       intervention_triggered: interventionTriggered,
       final_payment_method: finalPaymentMethod,
       order_status: orderStatus,
+      created_at: new Date().toISOString(),
     });
 
     return NextResponse.json({

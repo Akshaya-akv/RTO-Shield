@@ -50,6 +50,7 @@ export interface AiAddressAnalysis {
   explanation: string;
   address_quality: 'GOOD' | 'MODERATE' | 'POOR';
   is_fallback?: boolean;
+  scoring_mode?: 'gemini_ai' | 'edge_fallback';
 }
 
 export interface RuleBasedAnalysis {
@@ -76,6 +77,7 @@ export interface RiskEvaluationResult {
   recommended_action: 'ALLOW_COD' | 'OFFER_PREPAID_DISCOUNT' | 'DISABLE_COD';
   evaluated_at: string;
   is_ai_fallback?: boolean;
+  scoring_mode?: 'gemini_ai' | 'edge_fallback';
   threshold_used: number;
 }
 

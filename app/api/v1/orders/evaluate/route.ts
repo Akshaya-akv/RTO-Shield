@@ -160,6 +160,7 @@ export async function POST(req: NextRequest) {
       explanation: assessment.explanation,
       intervention_required: assessment.intervention_required,
       threshold_used: assessment.threshold_used,
+      scoring_mode: assessment.scoring_mode,
       evaluated_at: assessment.evaluated_at,
       store: {
         id: store?.id || keyRecord.store_id,

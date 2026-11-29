@@ -6,7 +6,7 @@ import {
   RiskLevel,
   RuleBasedAnalysis,
 } from "@/types";
-import { analyzeAddressWithGemini } from "./gemini/client";
+import { analyzeAddressWithGemini, batchAnalyzeAddressesWithGemini } from "./gemini/client";
 import { getCustomerHistoryByPhone, getActiveRiskThreshold } from "./supabase/server";
 
 export interface UniversalOrderInput {
@@ -39,12 +39,14 @@ export interface StandardizedRiskResponse {
   intervention_required: boolean;
   threshold_used: number;
   evaluated_at: string;
+  scoring_mode: "gemini_ai" | "edge_fallback";
   telemetry: {
     rule_score: number;
     ai_score: number;
     address_quality: "GOOD" | "MODERATE" | "POOR";
     rule_reasons: string[];
     is_ai_fallback: boolean;
+    scoring_mode: "gemini_ai" | "edge_fallback";
     customer_history?: {
       delivered_count: number;
       rto_count: number;
@@ -150,6 +152,7 @@ export function calculateRuleBasedScore(
 /**
  * Universal centralized risk engine.
  * Serves the internal checkout simulator, Shopify webhooks, WooCommerce plugin, and the public REST API.
+ * Hardened with fail-open edge fallback (2500ms timeout on Gemini).
  */
 export async function evaluateUniversalRisk(
   input: UniversalOrderInput,
@@ -188,7 +191,7 @@ export async function evaluateUniversalRisk(
     history
   );
 
-  // 4. Gemini AI Address NLP (0 to 60)
+  // 4. Gemini AI Address NLP (0 to 60) with 2500ms timeout & local JS gibberish edge fallback
   const fullAddressString = [input.houseFlat, input.streetArea, input.landmark]
     .filter(Boolean)
     .join(", ");
@@ -199,6 +202,7 @@ export async function evaluateUniversalRisk(
     explanation: "Standard address deliverability evaluation applied.",
     address_quality: "GOOD" as "GOOD" | "MODERATE" | "POOR",
     is_fallback: true,
+    scoring_mode: "edge_fallback" as "gemini_ai" | "edge_fallback",
   };
 
   try {
@@ -250,6 +254,7 @@ export async function evaluateUniversalRisk(
   }
 
   const detected_flags = Array.from(new Set([...ruleAnalysis.flags, ...aiAnalysis.risk_flags]));
+  const scoring_mode = (aiAnalysis.scoring_mode || (aiAnalysis.is_fallback ? "edge_fallback" : "gemini_ai")) as "gemini_ai" | "edge_fallback";
 
   return {
     order_id: orderId,
@@ -261,14 +266,144 @@ export async function evaluateUniversalRisk(
     intervention_required,
     threshold_used: activeThreshold,
     evaluated_at: new Date().toISOString(),
+    scoring_mode,
     telemetry: {
       rule_score: ruleAnalysis.score,
       ai_score: aiAnalysis.address_score,
       address_quality: aiAnalysis.address_quality,
       rule_reasons: ruleAnalysis.reasons,
       is_ai_fallback: Boolean(aiAnalysis.is_fallback),
+      scoring_mode,
       customer_history: ruleAnalysis.historyDetails,
     },
+  };
+}
+
+/**
+ * Batched Universal Risk Evaluator.
+ * Evaluates up to 15 orders in a SINGLE structured JSON Gemini API call instead of looping 1 call per row.
+ * Completes in <3 seconds and stays safely inside Gemini free-tier rate limits.
+ */
+export async function evaluateBatchOrders(
+  orders: UniversalOrderInput[],
+  options?: {
+    customThreshold?: number;
+    mediumThreshold?: number;
+  }
+): Promise<{
+  orders: StandardizedRiskResponse[];
+  scoring_mode: "gemini_ai" | "edge_fallback";
+  processing_time_ms: number;
+}> {
+  const startTime = Date.now();
+  const cappedOrders = orders.slice(0, 15);
+  const activeThreshold = options?.customThreshold ?? (await getActiveRiskThreshold());
+  const mediumThreshold = options?.mediumThreshold ?? 40;
+
+  // 1. In parallel, fetch history & compute rule-based scores
+  const rulePromises = cappedOrders.map(async (input) => {
+    const cleanPhone = (input.phone || "").replace(/[^0-9]/g, "");
+    let history: CustomerHistory | null = null;
+    try {
+      history = await getCustomerHistoryByPhone(cleanPhone);
+    } catch {}
+
+    const ruleAnalysis = calculateRuleBasedScore(
+      {
+        phone: cleanPhone,
+        houseFlat: input.houseFlat,
+        streetArea: input.streetArea,
+        pincode: input.pincode,
+        paymentMethod: input.paymentMethod,
+      },
+      input.cartItems || [],
+      input.cartValue,
+      history
+    );
+
+    return { input, history, ruleAnalysis };
+  });
+
+  const ruleResults = await Promise.all(rulePromises);
+
+  // 2. Prepare batched Gemini address analysis in a SINGLE API call
+  const addressInputs = cappedOrders.map((input) => ({
+    customerName: input.customerName,
+    address: [input.houseFlat, input.streetArea, input.landmark].filter(Boolean).join(", "),
+    houseFlat: input.houseFlat,
+    streetArea: input.streetArea,
+    landmark: input.landmark,
+    city: input.city,
+    state: input.state,
+    pincode: input.pincode,
+    cartItems: input.cartItems,
+  }));
+
+  const aiAnalyses = await batchAnalyzeAddressesWithGemini(addressInputs);
+  const batchScoringMode = aiAnalyses.some((a) => a.scoring_mode === "gemini_ai")
+    ? "gemini_ai"
+    : "edge_fallback";
+
+  // 3. Combine deterministic + AI scores for each order
+  const results: StandardizedRiskResponse[] = ruleResults.map(({ input, history, ruleAnalysis }, idx) => {
+    const aiAnalysis = aiAnalyses[idx] || aiAnalyses[0];
+    const orderId = input.orderId || `ord_${crypto.randomUUID().slice(0, 10)}`;
+
+    let combinedRawScore = ruleAnalysis.score + aiAnalysis.address_score;
+    if (history && history.rto_count >= 4 && input.paymentMethod.toUpperCase() === "COD") {
+      combinedRawScore = Math.max(combinedRawScore, 85);
+    }
+
+    const final_score = Math.min(Math.max(combinedRawScore, 0), 100);
+
+    let risk_level: RiskLevel = "LOW";
+    let recommendation: "ALLOW_COD" | "PREPAID_VERIFICATION" | "DISABLE_COD" = "ALLOW_COD";
+    let intervention_required = false;
+
+    if (final_score >= activeThreshold) {
+      risk_level = "HIGH";
+      recommendation = "DISABLE_COD";
+      intervention_required = true;
+    } else if (final_score >= mediumThreshold) {
+      risk_level = "MEDIUM";
+      recommendation = "PREPAID_VERIFICATION";
+      intervention_required = true;
+    } else {
+      risk_level = "LOW";
+      recommendation = "ALLOW_COD";
+      intervention_required = false;
+    }
+
+    const detected_flags = Array.from(new Set([...ruleAnalysis.flags, ...aiAnalysis.risk_flags]));
+    const itemScoringMode = (aiAnalysis.scoring_mode || (aiAnalysis.is_fallback ? "edge_fallback" : "gemini_ai")) as "gemini_ai" | "edge_fallback";
+
+    return {
+      order_id: orderId,
+      risk_score: final_score,
+      risk_level,
+      risk_flags: detected_flags,
+      recommendation,
+      explanation: aiAnalysis.explanation,
+      intervention_required,
+      threshold_used: activeThreshold,
+      evaluated_at: new Date().toISOString(),
+      scoring_mode: itemScoringMode,
+      telemetry: {
+        rule_score: ruleAnalysis.score,
+        ai_score: aiAnalysis.address_score,
+        address_quality: aiAnalysis.address_quality,
+        rule_reasons: ruleAnalysis.reasons,
+        is_ai_fallback: Boolean(aiAnalysis.is_fallback),
+        scoring_mode: itemScoringMode,
+        customer_history: ruleAnalysis.historyDetails,
+      },
+    };
+  });
+
+  return {
+    orders: results,
+    scoring_mode: batchScoringMode,
+    processing_time_ms: Date.now() - startTime,
   };
 }
 
@@ -316,6 +451,7 @@ export async function evaluateOrderRisk(
         : "ALLOW_COD",
     evaluated_at: result.evaluated_at,
     is_ai_fallback: result.telemetry.is_ai_fallback,
+    scoring_mode: result.scoring_mode,
     threshold_used: result.threshold_used,
   };
 }

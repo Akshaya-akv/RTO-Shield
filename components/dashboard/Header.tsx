@@ -55,7 +55,7 @@ export const DashboardHeader: React.FC<HeaderProps> = ({
         <div className="flex items-center flex-wrap gap-2 mb-2 font-mono text-[11px]">
           <span className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-powder/25 text-white border border-powder/50 text-[10px] uppercase tracking-wider font-bold">
             <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
-            LIVE TELEMETRY
+            LIVE TELEMETRY (3S SYNC)
           </span>
 
           {/* Multi-Store Selector Dropdown */}

@@ -63,6 +63,9 @@ const SAMPLE_PAYLOADS = {
     cart_value: 2899,
     cart_items: [{ id: "item-3", name: "Leather Jacket", price: 2899, quantity: 1 }],
   },
+  bulk_csv_scanner: {
+    csv: "customer_name,phone,street_area,city,state,pincode,payment_method,cart_value\nRahul Sharma,9876543210,Flat 402 Green Glen Layout,Bengaluru,Karnataka,560103,COD,1499\nAmit Verma,9999988888,Near Railway Crossing Chawl 4,New Delhi,Delhi,110001,COD,3999\nGibberish User,9822334455,asdfghjkl road road,Patna,Bihar,800001,COD,2899",
+  },
 };
 
 export default function DeveloperPortalPage() {
@@ -96,7 +99,11 @@ export default function DeveloperPortalPage() {
 
     try {
       const parsedBody = JSON.parse(requestJson);
-      const res = await fetch("/api/v1/orders/evaluate", {
+      const targetEndpoint = selectedScenario === "bulk_csv_scanner"
+        ? "/api/v1/orders/bulk-scan"
+        : "/api/v1/score";
+
+      const res = await fetch(targetEndpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -114,7 +121,11 @@ export default function DeveloperPortalPage() {
       setResponseJson(JSON.stringify(data, null, 2));
 
       if (res.ok) {
-        toast.success(`Evaluated in ${Math.round(end - start)}ms! Risk: ${data.risk_score}/100 (${data.risk_level})`);
+        if (selectedScenario === "bulk_csv_scanner") {
+          toast.success(`Batched CSV scored in ${Math.round(end - start)}ms! (${data.total_orders_scanned} orders, mode: ${data.scoring_mode})`);
+        } else {
+          toast.success(`Evaluated in ${Math.round(end - start)}ms! Risk: ${data.risk_score}/100 (${data.risk_level})`);
+        }
       } else {
         toast.error(`Evaluation returned HTTP ${res.status}`);
       }
@@ -167,18 +178,19 @@ export default function DeveloperPortalPage() {
               <Terminal className="w-4 h-4 text-peach" />
               <span className="font-bold text-white uppercase tracking-wider">LIVE API TEST HARNESS</span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-twilight-muted">
-                POST /api/v1/orders/evaluate
+                {selectedScenario === "bulk_csv_scanner" ? "POST /api/v1/orders/bulk-scan" : "POST /api/v1/score"}
               </span>
             </div>
 
             {/* Scenario Pills */}
-            <div className="flex items-center gap-1.5 font-mono text-xs">
+            <div className="flex items-center gap-1.5 font-mono text-xs flex-wrap">
               <span className="text-twilight-muted text-[11px] mr-1 hidden sm:inline">Scenario Preset:</span>
               {(
                 [
                   { id: "serial_returner", label: "Serial Returner COD" },
                   { id: "clean_buyer", label: "Clean Buyer COD" },
                   { id: "vague_address", label: "Vague Address COD" },
+                  { id: "bulk_csv_scanner", label: "Batched CSV Scanner (15 Rows)" },
                 ] as const
               ).map((preset) => (
                 <button

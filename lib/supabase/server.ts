@@ -244,3 +244,39 @@ export async function getWebhooks(storeId?: string): Promise<WebhookEndpoint[]> 
   }
   return memoryStore.getWebhooks(storeId);
 }
+
+export async function updateOrderOutcome(
+  orderId: string,
+  updates: {
+    final_payment_method?: string;
+    order_status?: string;
+    lifecycle_status?: string;
+    address_confirmed?: boolean;
+  }
+): Promise<OrderRecord | null> {
+  const client = getSupabaseServer();
+  if (client) {
+    try {
+      const dbUpdates: Record<string, any> = {};
+      if (updates.final_payment_method) dbUpdates.final_payment_method = updates.final_payment_method;
+      if (updates.order_status) dbUpdates.order_status = updates.order_status;
+      if (updates.lifecycle_status) dbUpdates.lifecycle_status = updates.lifecycle_status;
+
+      const { data, error } = await client
+        .from("orders")
+        .update(dbUpdates)
+        .eq("id", orderId)
+        .select()
+        .maybeSingle();
+
+      if (!error && data) {
+        memoryStore.updateOrderStatus(orderId, updates);
+        return data as OrderRecord;
+      }
+    } catch (err) {
+      console.warn("Supabase updateOrderOutcome error, falling back to memoryStore:", err);
+    }
+  }
+
+  return memoryStore.updateOrderStatus(orderId, updates);
+}

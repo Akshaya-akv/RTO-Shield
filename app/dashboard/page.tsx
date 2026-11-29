@@ -23,9 +23,12 @@ export default function DashboardPage() {
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
 
   // Fetch Analytics & Orders
-  const loadDashboardData = useCallback(async (isRefresh = false, storeIdOverride?: string) => {
+  const loadDashboardData = useCallback(async (mode: boolean | "initial" | "refresh" | "silent" = "initial", storeIdOverride?: string) => {
+    const isRefresh = mode === true || mode === "refresh";
+    const isInitial = mode === "initial";
+
     if (isRefresh) setIsRefreshing(true);
-    else setIsLoading(true);
+    else if (isInitial) setIsLoading(true);
 
     const storeIdToUse = storeIdOverride !== undefined ? storeIdOverride : selectedStore;
 
@@ -49,16 +52,31 @@ export default function DashboardPage() {
         setOrders(ordersData.orders || []);
       }
     } catch (err) {
-      console.error("Dashboard data load error:", err);
-      toast.error("Failed to load merchant telemetry");
+      if (mode !== "silent") {
+        console.error("Dashboard data load error:", err);
+        toast.error("Failed to load merchant telemetry");
+      }
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (mode === "initial") setIsLoading(false);
+      if (mode === "refresh") setIsRefreshing(false);
     }
   }, [activeFilter, searchQuery, selectedStore]);
 
+  // Initial load
   useEffect(() => {
-    loadDashboardData();
+    loadDashboardData("initial");
+  }, [loadDashboardData]);
+
+  // Requirement 3: 3-second lightweight polling for closed-loop real-time sync
+  useEffect(() => {
+    const pollTimer = setInterval(() => {
+      // Poll silently if the tab is visible
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        loadDashboardData("silent");
+      }
+    }, 3000);
+
+    return () => clearInterval(pollTimer);
   }, [loadDashboardData]);
 
   const handleFilterChange = (level: string) => {

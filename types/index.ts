@@ -158,3 +158,94 @@ export interface TestPersona {
   expectedRisk: RiskLevel;
   scenarioDescription: string;
 }
+
+// Multi-Tenant SaaS Definitions
+
+export type EcomPlatform = 'SHOPIFY' | 'WOOCOMMERCE' | 'CUSTOM_JS' | 'CUSTOM_NODE' | 'GENERIC';
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  billing_tier: 'FREE' | 'GROWTH' | 'ENTERPRISE';
+  created_at: string;
+}
+
+export interface Store {
+  id: string;
+  organization_id: string;
+  name: string;
+  url: string;
+  platform: EcomPlatform;
+  currency: string;
+  country: string;
+  status: 'ACTIVE' | 'PAUSED' | 'PENDING_INSTALLATION';
+  is_sandbox: boolean;
+  created_at: string;
+}
+
+export interface IntegrationRecord {
+  id: string;
+  store_id: string;
+  platform: EcomPlatform;
+  status: 'CONNECTED' | 'DISCONNECTED' | 'ERROR';
+  config: Record<string, any>;
+  last_ping_at?: string;
+  created_at: string;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  organization_id: string;
+  store_id: string;
+  name: string;
+  key_prefix: string;
+  key_hash: string;
+  environment: 'live' | 'sandbox';
+  is_active: boolean;
+  last_used_at?: string;
+  created_at: string;
+}
+
+export interface WebhookEndpoint {
+  id: string;
+  organization_id: string;
+  store_id: string;
+  url: string;
+  secret_hash: string;
+  secret_preview?: string;
+  events: string[];
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  webhook_endpoint_id: string;
+  event_type: string;
+  response_status?: number;
+  status: 'SUCCESS' | 'FAILED' | 'RETRYING';
+  error_message?: string;
+  attempts: number;
+  created_at: string;
+}
+
+export interface UsageRecord {
+  id: string;
+  store_id: string;
+  period_month: string;
+  evaluations_count: number;
+  blocked_count: number;
+  converted_count: number;
+  rto_prevented_amount: number;
+  created_at: string;
+}
+
+export interface RiskEvent {
+  id: string;
+  order_id: string;
+  store_id?: string;
+  event_type: string;
+  payload: Record<string, any>;
+  created_at: string;
+}

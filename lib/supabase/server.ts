@@ -56,12 +56,16 @@ export async function getCustomerHistoryByPhone(phone: string): Promise<Customer
   return memoryStore.getCustomerByPhone(cleanPhone);
 }
 
-export async function fetchAllOrders(riskLevel?: string, search?: string): Promise<OrderRecord[]> {
+export async function fetchAllOrders(riskLevel?: string, search?: string, storeId?: string): Promise<OrderRecord[]> {
   const client = getSupabaseServer();
 
   if (client) {
     try {
       let query = client.from("orders").select("*").order("created_at", { ascending: false });
+
+      if (storeId && storeId !== "ALL") {
+        query = query.eq("store_id", storeId);
+      }
 
       if (riskLevel && riskLevel !== "ALL") {
         query = query.eq("risk_level", riskLevel);
@@ -80,7 +84,7 @@ export async function fetchAllOrders(riskLevel?: string, search?: string): Promi
     }
   }
 
-  return memoryStore.getOrders(riskLevel, search);
+  return memoryStore.getOrders(riskLevel, search, storeId);
 }
 
 export async function insertOrder(order: Omit<OrderRecord, "id" | "created_at"> & { id?: string; created_at?: string }): Promise<OrderRecord> {
@@ -160,4 +164,83 @@ export async function resetDatabaseDemo(): Promise<{ success: boolean; message: 
   }
 
   return { success: true, message: "Demo data reset successfully to default state" };
+}
+
+// Multi-Tenant Server Helpers
+
+import { Store, WebhookEndpoint, WebhookDelivery, RiskEvent } from "@/types";
+
+export async function getAllStores(): Promise<Store[]> {
+  const client = getSupabaseServer();
+  if (client) {
+    try {
+      const { data, error } = await client.from("stores").select("*").order("created_at", { ascending: true });
+      if (!error && data && data.length > 0) {
+        return data as Store[];
+      }
+    } catch {}
+  }
+  return memoryStore.getStores();
+}
+
+export async function getStore(storeId: string): Promise<Store | null> {
+  const client = getSupabaseServer();
+  if (client) {
+    try {
+      const { data, error } = await client.from("stores").select("*").eq("id", storeId).maybeSingle();
+      if (!error && data) return data as Store;
+    } catch {}
+  }
+  return memoryStore.getStoreById(storeId);
+}
+
+export async function createStore(storeData: Omit<Store, "id" | "created_at">): Promise<Store> {
+  const store: Store = {
+    ...storeData,
+    id: crypto.randomUUID(),
+    created_at: new Date().toISOString(),
+  };
+
+  const client = getSupabaseServer();
+  if (client) {
+    try {
+      const { data, error } = await client.from("stores").insert([store]).select().single();
+      if (!error && data) {
+        memoryStore.addStore(data as Store);
+        return data as Store;
+      }
+    } catch {}
+  }
+
+  return memoryStore.addStore(store);
+}
+
+export async function recordLifecycleEvent(eventData: Omit<RiskEvent, "id" | "created_at">): Promise<RiskEvent> {
+  const event: RiskEvent = {
+    ...eventData,
+    id: crypto.randomUUID(),
+    created_at: new Date().toISOString(),
+  };
+
+  const client = getSupabaseServer();
+  if (client) {
+    try {
+      await client.from("risk_events").insert([event]);
+    } catch {}
+  }
+
+  return memoryStore.recordEvent(event);
+}
+
+export async function getWebhooks(storeId?: string): Promise<WebhookEndpoint[]> {
+  const client = getSupabaseServer();
+  if (client) {
+    try {
+      let q = client.from("webhook_endpoints").select("*");
+      if (storeId) q = q.eq("store_id", storeId);
+      const { data } = await q;
+      if (data && data.length > 0) return data as WebhookEndpoint[];
+    } catch {}
+  }
+  return memoryStore.getWebhooks(storeId);
 }

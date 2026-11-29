@@ -1,0 +1,25 @@
+{
+  "name": "@rto-shield/node",
+  "version": "1.0.0",
+  "description": "Official Node.js & TypeScript SDK for RTO-Shield Autonomous E-Commerce Risk Engine",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "rto",
+    "fraud-prevention",
+    "e-commerce",
+    "cod-verification",
+    "ai-risk-score",
+    "gemini"
+  ],
+  "author": "RTO-Shield Core Engineering",
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "@types/node": "^20.0.0"
+  }
+}

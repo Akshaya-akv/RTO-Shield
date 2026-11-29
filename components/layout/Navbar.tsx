@@ -15,6 +15,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onResetDemo }) => {
   const pathname = usePathname();
   const isStorefront = pathname === "/storefront";
   const isDashboard = pathname === "/dashboard";
+  const isIntegrations = pathname === "/integrations";
+  const isDeveloper = pathname === "/developer";
   const isHome = pathname === "/";
 
   const handleQuickReset = async () => {
@@ -111,6 +113,26 @@ export const Navbar: React.FC<NavbarProps> = ({ onResetDemo }) => {
             >
               <LayoutDashboard className="w-3.5 h-3.5 text-powder" strokeWidth={1.8} />
               <span>Merchant Command</span>
+            </Link>
+
+            <Link
+              href="/integrations"
+              className={cn(
+                "px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5",
+                isIntegrations ? "text-white bg-white/10" : "text-lavender/80 hover:text-white hover:bg-white/5"
+              )}
+            >
+              <span>Integrations</span>
+            </Link>
+
+            <Link
+              href="/developer"
+              className={cn(
+                "px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5",
+                isDeveloper ? "text-white bg-white/10" : "text-lavender/80 hover:text-white hover:bg-white/5"
+              )}
+            >
+              <span>Developer API</span>
             </Link>
 
             <Link

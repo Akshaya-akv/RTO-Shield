@@ -18,13 +18,16 @@ export default function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [activeFilter, setActiveFilter] = useState("ALL");
+  const [selectedStore, setSelectedStore] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
 
   // Fetch Analytics & Orders
-  const loadDashboardData = useCallback(async (isRefresh = false) => {
+  const loadDashboardData = useCallback(async (isRefresh = false, storeIdOverride?: string) => {
     if (isRefresh) setIsRefreshing(true);
     else setIsLoading(true);
+
+    const storeIdToUse = storeIdOverride !== undefined ? storeIdOverride : selectedStore;
 
     try {
       // 1. Fetch Analytics KPI and charts
@@ -34,10 +37,11 @@ export default function DashboardPage() {
         setAnalytics(analyticsData);
       }
 
-      // 2. Fetch Orders with active filter and search
+      // 2. Fetch Orders with active filter, store, and search
       const queryParams = new URLSearchParams();
       if (activeFilter !== "ALL") queryParams.set("risk_level", activeFilter);
       if (searchQuery.trim()) queryParams.set("search", searchQuery.trim());
+      if (storeIdToUse !== "ALL") queryParams.set("store_id", storeIdToUse);
 
       const ordersRes = await fetch(`/api/orders?${queryParams.toString()}`);
       if (ordersRes.ok) {
@@ -51,7 +55,7 @@ export default function DashboardPage() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeFilter, searchQuery]);
+  }, [activeFilter, searchQuery, selectedStore]);
 
   useEffect(() => {
     loadDashboardData();
@@ -80,6 +84,11 @@ export default function DashboardPage() {
           onRefresh={() => loadDashboardData(true)}
           onOpenResetModal={() => setIsResetModalOpen(true)}
           isRefreshing={isRefreshing}
+          selectedStore={selectedStore}
+          onStoreChange={(storeId) => {
+            setSelectedStore(storeId);
+            loadDashboardData(true, storeId);
+          }}
         />
 
         {isLoading && !analytics ? (

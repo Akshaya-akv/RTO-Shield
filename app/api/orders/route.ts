@@ -9,8 +9,9 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const riskLevel = searchParams.get("risk_level") || undefined;
     const search = searchParams.get("search") || undefined;
+    const storeId = searchParams.get("store_id") || undefined;
 
-    const orders = await fetchAllOrders(riskLevel, search);
+    const orders = await fetchAllOrders(riskLevel, search, storeId);
     return NextResponse.json({ orders });
   } catch (err: any) {
     console.error("Fetch orders error:", err);

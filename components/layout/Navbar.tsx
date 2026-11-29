@@ -32,35 +32,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onResetDemo }) => {
     }
   };
 
-  const handleNavAnchor = (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
-    if (pathname === "/") {
-      e.preventDefault();
-      const target = document.getElementById(id);
-      if (target) {
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
-        window.history.pushState(null, "", `#${id}`);
-      }
-    }
-  };
-
   return (
     <div className="w-full">
-      {/* Top Announcement Bar (Matching Reference Layout) */}
-      <div className="bg-[#0D0F22] border-b border-white/10 py-2 px-4 text-center">
-        <Link
-          href="/storefront"
-          className="inline-flex items-center gap-2 text-[11px] font-sans text-lavender/90 hover:text-white transition-colors group"
-        >
-          <span className="px-2 py-0.5 rounded-full bg-peach text-lavender-dark font-mono font-bold text-[9px] uppercase tracking-wider">
-            NEW
-          </span>
-          <span className="font-medium">
-            Autonomous Delivery Load & Risk Protection is Live! Explore simulator
-          </span>
-          <ArrowRight className="w-3 h-3 text-peach group-hover:translate-x-0.5 transition-transform" strokeWidth={2} />
-        </Link>
-      </div>
-
       {/* Main Navbar */}
       <header className="sticky top-0 z-50 w-full bg-[#11142B]/90 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto h-16 sm:h-18 flex items-center justify-between text-lavender-dark">
@@ -133,22 +106,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onResetDemo }) => {
               )}
             >
               <span>Developer API</span>
-            </Link>
-
-            <Link
-              href="/#risk-console"
-              onClick={(e) => handleNavAnchor(e, "risk-console")}
-              className="px-3.5 py-1.5 rounded-full text-xs font-medium text-lavender/80 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
-            >
-              Risk Console
-            </Link>
-
-            <Link
-              href="/#architecture"
-              onClick={(e) => handleNavAnchor(e, "architecture")}
-              className="px-3.5 py-1.5 rounded-full text-xs font-medium text-lavender/80 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
-            >
-              Architecture
             </Link>
           </nav>
 

@@ -26,7 +26,7 @@ In Indian Direct-to-Consumer (D2C) e-commerce, **Cash on Delivery (COD)** accoun
 
 ---
 
-## ⚡ The 60-Second Hackathon Judge Demo
+## ⚡ Interactive Product Tour & Checkout Simulator
 
 Follow these steps to test the end-to-end functionality in under 60 seconds:
 
@@ -88,7 +88,7 @@ RTO-Shield employs a two-tier evaluation engine to ensure 100% operational uptim
     }
     ```
 - **Deterministic Heuristic Fallback**:
-  - If the Gemini API key is missing, invalid, or hits rate limits, an automated fallback heuristic evaluator seamlessly executes so the hackathon live demo never fails.
+  - If the Gemini API key is missing, invalid, or hits rate limits, an automated fallback heuristic evaluator seamlessly executes so checkout evaluation continues uninterrupted with zero latency spikes.
 
 ### Tier 3: Dynamic Checkout Interventions
 | Risk Score | Risk Level | Merchant Checkout Policy |
@@ -175,7 +175,7 @@ GEMINI_API_KEY=your-gemini-api-key
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 ```
 
-> **Note on Zero Setup Demo**: If Supabase or Gemini keys are omitted, RTO-Shield automatically utilizes an in-memory/file-persisted mock store and the deterministic fallback address analyzer. All features (checkout, evaluation, UPI simulation, database feed, KPIs, charts, threshold sliders, and demo reset) work 100% out-of-the-box!
+> **Standalone Development & Sandbox Mode**: If Supabase or Gemini keys are omitted, RTO-Shield automatically utilizes an in-memory/file-persisted mock store and the deterministic fallback address analyzer. All features (checkout, evaluation, UPI simulation, database feed, KPIs, charts, threshold sliders, and state reset) work 100% out-of-the-box!
 
 ---
 

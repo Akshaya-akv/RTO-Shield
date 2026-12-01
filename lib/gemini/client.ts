@@ -201,7 +201,7 @@ export async function analyzeAddressWithGemini(
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({
-      model: "gemini-2.5-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
       generationConfig: {
         responseMimeType: "application/json",
         temperature: 0.1,
@@ -303,7 +303,7 @@ export async function batchAnalyzeAddressesWithGemini(
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({
-      model: "gemini-2.5-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
       generationConfig: {
         responseMimeType: "application/json",
         temperature: 0.1,

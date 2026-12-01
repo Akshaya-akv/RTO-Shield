@@ -209,7 +209,7 @@ async function evaluateAddressSemanticGemini(
     return scoreAddressHeuristic(address);
   }
 
-  const modelName = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const modelName = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const controller = new AbortController();
   const timeoutMs = 2500;
   const timeoutId = setTimeout(() => {

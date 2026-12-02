@@ -8,12 +8,17 @@ import { ThresholdSlider } from "@/components/dashboard/ThresholdSlider";
 import { AnalyticsCharts } from "@/components/dashboard/AnalyticsCharts";
 import { LiveRiskFeed } from "@/components/dashboard/LiveRiskFeed";
 import { ApiKeysAndRules } from "@/components/dashboard/ApiKeysAndRules";
+import { InstallIntegratePanel } from "@/components/dashboard/InstallIntegratePanel";
+import { BulkCsvScanner } from "@/components/dashboard/BulkCsvScanner";
 import { ResetDemoModal } from "@/components/dashboard/ResetDemoModal";
 import { MerchantAnalytics, OrderRecord } from "@/types";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { Loader2, LayoutDashboard, Code, FileSpreadsheet } from "lucide-react";
+
+type DashboardTab = "overview" | "install" | "scanner";
 
 export default function DashboardPage() {
+  const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [analytics, setAnalytics] = useState<MerchantAnalytics | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -110,7 +115,57 @@ export default function DashboardPage() {
           }}
         />
 
-        {isLoading && !analytics ? (
+        {/* Dashboard Sub-Navigation Tabs */}
+        <div className="flex items-center flex-wrap gap-2 mb-8">
+          <button
+            onClick={() => setActiveTab("overview")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-mono font-bold transition-all ${
+              activeTab === "overview"
+                ? "bg-peach text-lavender-dark shadow-peach-sm"
+                : "bg-white/10 text-lavender/80 hover:text-white border border-white/15"
+            }`}
+          >
+            <LayoutDashboard className="w-3.5 h-3.5" />
+            <span>Overview &amp; Telemetry</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("install")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-mono font-bold transition-all ${
+              activeTab === "install"
+                ? "bg-peach text-lavender-dark shadow-peach-sm"
+                : "bg-white/10 text-lavender/80 hover:text-white border border-white/15"
+            }`}
+          >
+            <Code className="w-3.5 h-3.5" />
+            <span>Install &amp; Integrate</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("scanner")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-mono font-bold transition-all ${
+              activeTab === "scanner"
+                ? "bg-peach text-lavender-dark shadow-peach-sm"
+                : "bg-white/10 text-lavender/80 hover:text-white border border-white/15"
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Bulk CSV Scanner</span>
+          </button>
+        </div>
+
+        {activeTab === "install" ? (
+          <InstallIntegratePanel
+            onGoToKeys={() => {
+              setActiveTab("overview");
+              setTimeout(() => {
+                document.getElementById("api-keys-section")?.scrollIntoView({ behavior: "smooth" });
+              }, 80);
+            }}
+          />
+        ) : activeTab === "scanner" ? (
+          <BulkCsvScanner onScanComplete={() => loadDashboardData("silent")} />
+        ) : isLoading && !analytics ? (
           <div className="py-24 flex flex-col items-center justify-center">
             <Loader2 className="w-8 h-8 text-powder animate-spin mb-3" strokeWidth={2} />
             <p className="text-xs font-mono text-twilight-muted uppercase tracking-[0.1em] font-semibold">
@@ -145,7 +200,9 @@ export default function DashboardPage() {
             />
 
             {/* Production Multi-Tenant API Keys & Risk Interventions */}
-            <ApiKeysAndRules />
+            <div id="api-keys-section">
+              <ApiKeysAndRules />
+            </div>
           </>
         ) : (
           <div className="py-12 text-center text-muted text-xs">

@@ -1,13 +1,18 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
   title: "RTO-Shield | Autonomous Return-to-Origin Prevention",
   description: "Autonomous RTO prevention for Indian D2C brands with Powder Blue, Soft Lavender White, and Sunset Peach aesthetics. Real-time address deliverability parsing and automated prepaid conversion.",
+  manifest: "/manifest.json",
   icons: {
-    icon: "/favicon.ico",
+    icon: "/icon.svg",
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0E1126",
 };
 
 export default function RootLayout({
